@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createServer as createViteServer } from 'vite';
+import { fileURLToPath } from 'node:url';
 import {
   addSellerCredit,
   createOrderTransaction,
@@ -37,8 +37,10 @@ initDatabase();
 const app = express();
 app.use(express.json({ limit: '10mb' }));
 
+const APP_ROOT = path.dirname(fileURLToPath(import.meta.url));
+
 // Serve real demo item photos from /demo-images/ (read-only static assets)
-const demoImagesDir = path.resolve(process.cwd(), 'demo-images');
+const demoImagesDir = path.resolve(APP_ROOT, 'demo-images');
 app.get('/demo-images/:filename', (req, res) => {
   const filename = path.basename(String(req.params.filename || ''));
   if (!/\.(jpg|jpeg|png|webp)$/i.test(filename)) {
@@ -530,32 +532,69 @@ app.get('/api/profile', (_req, res) => {
   });
 });
 
+// Return JSON 404 for unknown API routes instead of SPA index.html
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API route not found.' });
+});
+
 async function startServer() {
   const port = Number(process.env.PORT) || 3000;
-  const isProd = process.env.NODE_ENV === 'production';
+  const distDir = path.resolve(APP_ROOT, 'dist');
+  const indexHtml = path.join(distDir, 'index.html');
+  const hasBuiltDist = fs.existsSync(indexHtml);
+  const isCompiledEntry = path.basename(process.argv[1] || '') === 'server.js';
+  const isProd = process.env.NODE_ENV === 'production' || (isCompiledEntry && hasBuiltDist);
 
   if (!isProd) {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
+    try {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        root: APP_ROOT,
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } catch (err) {
+      if (hasBuiltDist) {
+        console.warn('Vite not available; serving prebuilt dist/ bundle instead.');
+        app.use(express.static(distDir));
+        app.get('*', (_req, res) => {
+          res.sendFile(indexHtml);
+        });
+      } else {
+        console.error('Could not start dev server. Run "npm install && npm run build && npm start".', err);
+        process.exit(1);
+      }
+    }
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
+    if (!hasBuiltDist) {
+      console.error('Production build not found at dist/index.html. Run "npm run build" first.');
+      process.exit(1);
+    }
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      const indexHtml = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexHtml)) {
-        res.sendFile(indexHtml);
-      } else {
-        res.status(404).send('Build not found');
-      }
+      res.sendFile(indexHtml);
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`Second Life Nepal server running on http://localhost:${port}`);
+  const server = app.listen(port, '0.0.0.0', () => {
+    console.log(`Second Life Nepal server running on http://localhost:${port} (${isProd ? 'production' : 'development'})`);
   });
+
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`Port ${port} is already in use. Stop the other process or set PORT=3001.`);
+    } else {
+      console.error('Server failed to start:', err);
+    }
+    process.exit(1);
+  });
+
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(sig, () => {
+      server.close(() => process.exit(0));
+    });
+  }
 }
 
 startServer();

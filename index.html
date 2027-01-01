@@ -23,6 +23,18 @@
   </head>
   <body class="bg-white text-[#142018] antialiased selection:bg-green-100 selection:text-green-900">
     <div id="root"></div>
+    <script>
+      if (window.location.protocol === 'file:') {
+        document.getElementById('root').innerHTML =
+          '<div style="max-width:460px;margin:64px auto;padding:24px;font-family:system-ui,sans-serif;border:1px solid #d1e3d5;border-radius:16px;background:#f7fbf8;color:#142018;">' +
+          '<h1 style="margin:0 0 12px;font-size:20px;color:#15803d;">Second Life Nepal</h1>' +
+          '<p style="margin:0 0 12px;line-height:1.5;font-size:14px;">This app includes a backend server and database, so it cannot open directly from a double-clicked file.</p>' +
+          '<p style="margin:0 0 8px;font-weight:600;font-size:13px;">To run it after unzipping (Node.js 22.5+ required):</p>' +
+          '<pre style="background:#142018;color:#ecfdf5;padding:12px;border-radius:10px;font-size:12px;overflow-x:auto;">npm install\nnpm run build\nnpm start</pre>' +
+          '<p style="margin:12px 0 0;font-size:13px;line-height:1.5;">Then open <strong>http://localhost:3000</strong> in your browser.</p>' +
+          '</div>';
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

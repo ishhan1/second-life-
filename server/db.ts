@@ -1,10 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import type { CreditEntry, ImpactStats, Lane, Listing, Order, SelectedPart } from '../shared/types.ts';
 import { getSeedListings } from './seed.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const APP_ROOT = path.basename(MODULE_DIR) === 'server' ? path.resolve(MODULE_DIR, '..') : MODULE_DIR;
+
+const DATA_DIR = path.resolve(APP_ROOT, 'data');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
@@ -159,7 +163,7 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-const DEMO_IMAGES_DIR = path.resolve(process.cwd(), 'demo-images');
+const DEMO_IMAGES_DIR = path.resolve(APP_ROOT, 'demo-images');
 const DEMO_IMAGE_MAP_PATH = path.join(DEMO_IMAGES_DIR, 'image-map.json');
 
 function resolveDemoImageUrl(listingId: string, storedImageUrl: string | null): string | null {

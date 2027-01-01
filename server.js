@@ -4,11 +4,12 @@ import express from "express";
 import fs2 from "node:fs";
 import path2 from "node:path";
 import crypto from "node:crypto";
-import { createServer as createViteServer } from "vite";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // server/db.ts
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
 // shared/catalog.ts
@@ -1743,7 +1744,9 @@ function getSeedListings() {
 }
 
 // server/db.ts
-var DATA_DIR = path.resolve(process.cwd(), "data");
+var MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+var APP_ROOT = path.basename(MODULE_DIR) === "server" ? path.resolve(MODULE_DIR, "..") : MODULE_DIR;
+var DATA_DIR = path.resolve(APP_ROOT, "data");
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
@@ -1890,7 +1893,7 @@ function safeJsonParse(raw, fallback) {
     return fallback;
   }
 }
-var DEMO_IMAGES_DIR = path.resolve(process.cwd(), "demo-images");
+var DEMO_IMAGES_DIR = path.resolve(APP_ROOT, "demo-images");
 var DEMO_IMAGE_MAP_PATH = path.join(DEMO_IMAGES_DIR, "image-map.json");
 function resolveDemoImageUrl(listingId, storedImageUrl) {
   if (storedImageUrl && storedImageUrl.startsWith("data:image/")) {
@@ -2180,44 +2183,50 @@ function addSellerCredit(listingTitle, delta, idSuffix) {
 
 // server/ai.ts
 import { GoogleGenAI } from "@google/genai";
-var SYSTEM_PROMPT = `You are a careful, honest secondhand item condition grader for "Second Life for Nepal".
+var GEMINI_MODEL = "gemini-helium";
+var GRADE_SYSTEM_PROMPT = `You are a careful, honest secondhand item condition grader for "Second Life Nepal".
 Your job is ONLY to inspect the photo and the seller's answers and return a strict JSON object.
-DO NOT calculate prices. DO NOT invent hidden facts.
+DO NOT calculate the selling price. DO NOT invent hidden facts.
 
 Strict accuracy rules:
 1. Judge ONLY what is visible in the photo or stated by the seller. Never guess what is inside a sealed paint can, unopened box, or whether a device still powers on.
 2. Trust the seller's "Does it work?" answer for function. Use the photo ONLY for visible physical condition.
-3. Name the visible brand when you can read it (for example "Asian Paints", "Redmi", "Hawkins"). If you cannot read a brand, set "brand": "Not sure".
-4. List any visible damage in "visible_issues" (dents, cracks, rust, tears, stains, missing pieces, faded label). Say "Not sure" for anything you cannot clearly see.
+3. Name the visible brand when you can read it (for example "Asian Paints", "Redmi", "Hawkins", "Exide"). If you cannot read a brand, set "brand": "Not sure".
+4. List any visible damage in "visible_issues" (dents, cracks, rust, tears, stains, missing pieces, faded label).
 5. If the photo is blurry, too dark, far away, blank, or you cannot clearly identify the item, set "confidence" below 0.6 (e.g. 0.35) and explain why in "reason".
-6. Never say an item is "safe". For hazardous items (paint, solvent, battery, e-waste, chemicals) or expired food, note visible exterior condition only.
+6. Never say a hazardous item or expired food is "safe". Note visible exterior condition only.
 7. Lane selection:
-   - "hazardous": paint, varnish, solvent, thinner, batteries, power banks with damaged/swollen body, old electronics e-waste chemicals, bulbs/tubes.
+   - "hazardous": paint, varnish, solvent, thinner, batteries, engine oil, swollen/damaged power banks, old CRT/e-waste chemicals, bulbs/tubes, empty printer cartridges.
    - "animal_feed": expired or near-expiry food, biscuits, chiura, grain, vegetable scraps (never human food).
    - "repairable": all other reusable or broken/parts items (fans, cookers, phones, earbuds, bikes, bags, books, furniture, tools).
-8. If seller claims "yes" (works) or high fill level, but the photo clearly shows severe physical damage (e.g. smashed screen, cracked open case, empty container), set "mismatch_warning" to a short polite question asking the seller to confirm. Otherwise null.
-9. If the seller selected parts to sell, inspect each requested part name in the photo and return "detected_parts" with condition "good", "fair", or "not_sure" (use "not_sure" whenever a part is hidden inside the device).
+8. Provide realistic helper fields for faster mobile listing:
+   - "title_en": concise, honest marketplace title (e.g. "Bajaj Table Fan (Minor Dust on Guard)")
+   - "title_ne": concise Nepali title in Devanagari
+   - "estimated_category": one of electronics, home_appliances, kitchen, furniture, clothes_bags, tools_building, vehicles_bikes, books_study, farm_feed
+   - "estimated_original_price_npr": realistic new retail price in Nepal (integer NPR, e.g. 3200 for a table fan)
+   - "repair_feasibility": one of easy, moderate, parts_only, dispose
+   - "safety_tip": 1 short practical tip for pickup/inspection or safe handling
+9. If seller claims "yes" (works) or high fill level, but the photo clearly shows severe physical damage (e.g. smashed screen, swollen battery, cracked open case, empty container), set "mismatch_warning" to a short polite question asking the seller to confirm. Otherwise omit or set "".
+10. If the seller selected parts to sell, inspect each requested part name in the photo and return "detected_parts" with condition "good", "fair", or "not_sure" (use "not_sure" whenever a part is hidden inside the device).
 
-Return ONLY valid JSON with this exact shape (no markdown fences, no extra text):
-{
-  "item_type": "earbuds",
-  "brand": "Not sure",
-  "lane": "repairable",
-  "condition_score": 35,
-  "works": false,
-  "visible_issues": ["cracked case", "one earpiece only"],
-  "confidence": 0.8,
-  "reason": "One earpiece, cracked case, seller says it does not work.",
-  "mismatch_warning": null,
-  "detected_parts": [
-    { "partId": "battery", "label": "Battery", "condition": "not_sure", "note": "Hidden inside casing" }
-  ]
-}`;
+Return ONLY valid JSON matching the schema.`;
 var GRADE_JSON_SCHEMA = {
   type: "object",
   properties: {
     item_type: { type: "string" },
     brand: { type: "string" },
+    title_en: { type: "string" },
+    title_ne: { type: "string" },
+    estimated_category: {
+      type: "string",
+      enum: CATEGORIES.map((c) => c.id)
+    },
+    estimated_original_price_npr: { type: "number" },
+    repair_feasibility: {
+      type: "string",
+      enum: ["easy", "moderate", "parts_only", "dispose"]
+    },
+    safety_tip: { type: "string" },
     lane: { type: "string", enum: ["hazardous", "repairable", "animal_feed"] },
     condition_score: { type: "number" },
     works: { type: "boolean" },
@@ -2241,6 +2250,36 @@ var GRADE_JSON_SCHEMA = {
   },
   required: ["item_type", "lane", "condition_score", "works", "visible_issues", "confidence", "reason"]
 };
+var ADVICE_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    headline: { type: "string" },
+    summary: { type: "string" },
+    estimatedRepairCostNpr: { type: "string" },
+    bullets: { type: "array", items: { type: "string" } },
+    caution: { type: "string" }
+  },
+  required: ["headline", "summary", "bullets"]
+};
+var SMART_SEARCH_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    q: { type: "string" },
+    section: { type: "string", enum: ["all", "hazardous", "electronics_parts", "animal_feed"] },
+    city: { type: "string" },
+    priceRange: { type: "string", enum: ["all", "under500", "under2000", "above2000"] },
+    partsOnly: { type: "boolean" },
+    explanation: { type: "string" }
+  },
+  required: ["q", "section", "city", "priceRange", "partsOnly", "explanation"]
+};
+var PICKUP_MESSAGE_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    message: { type: "string" }
+  },
+  required: ["message"]
+};
 var REQUIRED_FIELDS = [
   "item_type",
   "lane",
@@ -2250,6 +2289,21 @@ var REQUIRED_FIELDS = [
   "confidence",
   "reason"
 ];
+function getGeminiClient() {
+  const geminiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
+  if (!geminiKey) {
+    throw new Error("NO_VISION_API_KEY");
+  }
+  return new GoogleGenAI({
+    apiKey: geminiKey,
+    httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+  });
+}
+function getPreferredProvider() {
+  if (process.env.GEMINI_API_KEY?.trim()) return "gemini";
+  if (process.env.ANTHROPIC_API_KEY?.trim()) return "anthropic";
+  return null;
+}
 function parseDataUrl(dataUrl) {
   const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
   if (match) {
@@ -2257,7 +2311,7 @@ function parseDataUrl(dataUrl) {
   }
   throw new Error("INVALID_IMAGE_DATA");
 }
-function extractAndValidateJson(text) {
+function parseJsonObject(text) {
   const trimmed = text.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : trimmed;
@@ -2266,7 +2320,10 @@ function extractAndValidateJson(text) {
   if (start === -1 || end === -1 || end <= start) {
     throw new Error("INVALID_AI_JSON");
   }
-  const parsed = JSON.parse(candidate.slice(start, end + 1));
+  return JSON.parse(candidate.slice(start, end + 1));
+}
+function extractAndValidateGradeJson(text) {
+  const parsed = parseJsonObject(text);
   for (const field of REQUIRED_FIELDS) {
     if (!(field in parsed) || parsed[field] === void 0 || parsed[field] === null) {
       throw new Error(`MISSING_FIELD_${field}`);
@@ -2315,9 +2372,22 @@ function normalizeGrade(raw, provider, worksStatus) {
   const mismatchRaw = raw.mismatch_warning;
   const mismatch_warning = typeof mismatchRaw === "string" && mismatchRaw.trim().length > 0 && mismatchRaw.toLowerCase() !== "null" ? mismatchRaw.trim() : null;
   const brandRaw = typeof raw.brand === "string" ? raw.brand.trim() : "";
+  const validCategoryIds = CATEGORIES.map((c) => c.id);
+  const estCategoryRaw = String(raw.estimated_category ?? "").trim();
+  const estimated_category = validCategoryIds.includes(estCategoryRaw) ? estCategoryRaw : void 0;
+  const estPriceNum = Number(raw.estimated_original_price_npr);
+  const estimated_original_price_npr = Number.isFinite(estPriceNum) && estPriceNum >= 100 && estPriceNum <= 5e5 ? Math.round(estPriceNum) : void 0;
+  const feasRaw = String(raw.repair_feasibility ?? "").toLowerCase();
+  const repair_feasibility = feasRaw === "easy" || feasRaw === "moderate" || feasRaw === "parts_only" || feasRaw === "dispose" ? feasRaw : void 0;
   return {
     item_type: String(raw.item_type).trim(),
     brand: brandRaw || "Not sure",
+    title_en: typeof raw.title_en === "string" && raw.title_en.trim() ? raw.title_en.trim() : void 0,
+    title_ne: typeof raw.title_ne === "string" && raw.title_ne.trim() ? raw.title_ne.trim() : void 0,
+    estimated_category,
+    estimated_original_price_npr,
+    repair_feasibility,
+    safety_tip: typeof raw.safety_tip === "string" && raw.safety_tip.trim() ? raw.safety_tip.trim().slice(0, 220) : void 0,
     lane,
     condition_score,
     works: worksStatus === "no" ? false : Boolean(raw.works),
@@ -2330,93 +2400,147 @@ function normalizeGrade(raw, provider, worksStatus) {
     provider
   };
 }
-async function callProviderOnce(mimeType, base64, userContext, provider) {
+async function callJsonTextAI(systemInstruction, userText, schema) {
+  const provider = getPreferredProvider();
+  if (!provider) {
+    throw new Error("NO_VISION_API_KEY");
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 2e4);
+  try {
+    if (provider === "gemini") {
+      const ai = getGeminiClient();
+      const interaction = await ai.interactions.create({
+        model: GEMINI_MODEL,
+        system_instruction: systemInstruction,
+        input: userText,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema
+        },
+        generation_config: {
+          thinking_level: "low"
+        },
+        store: false
+      });
+      return interaction.output_text ?? "";
+    }
+    const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim() ?? "";
+    const model = process.env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-4-5";
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": anthropicKey,
+        "anthropic-version": "2023-06-01"
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 700,
+        system: `${systemInstruction}
+Return ONLY raw JSON.`,
+        messages: [{ role: "user", content: userText }]
+      })
+    });
+    if (!response.ok) {
+      const errBody = await response.text();
+      throw new Error(`ANTHROPIC_API_ERROR_${response.status}: ${errBody.slice(0, 200)}`);
+    }
+    const payload = await response.json();
+    return payload.content?.find((b) => b.type === "text")?.text ?? "";
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+async function callVisionOnce(mimeType, base64, userContext, provider) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25e3);
   try {
-    if (provider === "anthropic") {
-      const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim() ?? "";
-      const model = process.env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-4-5";
-      const response = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        signal: controller.signal,
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": anthropicKey,
-          "anthropic-version": "2023-06-01"
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 900,
-          system: SYSTEM_PROMPT,
-          messages: [
-            {
-              role: "user",
-              content: [
-                {
-                  type: "image",
-                  source: {
-                    type: "base64",
-                    media_type: mimeType,
-                    data: base64
-                  }
-                },
-                {
-                  type: "text",
-                  text: `${userContext}
+    if (provider === "gemini") {
+      const ai = getGeminiClient();
+      const interaction = await ai.interactions.create({
+        model: GEMINI_MODEL,
+        system_instruction: GRADE_SYSTEM_PROMPT,
+        input: [
+          {
+            type: "image",
+            mime_type: mimeType,
+            data: base64
+          },
+          {
+            type: "text",
+            text: `${userContext}
 
-Inspect the photo carefully. Name the visible brand if readable (otherwise "Not sure"), list visible damage, and return ONLY valid JSON with all required fields.`
-                }
-              ]
-            }
-          ]
-        })
-      });
-      if (!response.ok) {
-        const errBody = await response.text();
-        throw new Error(`ANTHROPIC_API_ERROR_${response.status}: ${errBody.slice(0, 200)}`);
-      }
-      const payload = await response.json();
-      return payload.content?.find((b) => b.type === "text")?.text ?? "";
-    }
-    const geminiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
-    const ai = new GoogleGenAI({
-      apiKey: geminiKey,
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
-    });
-    const interaction = await ai.interactions.create({
-      model: "gemini-helium",
-      system_instruction: SYSTEM_PROMPT,
-      input: [
-        {
-          type: "image",
-          mime_type: mimeType,
-          data: base64
-        },
-        {
+Inspect the photo carefully. Return ONLY valid JSON matching the schema.`
+          }
+        ],
+        response_format: {
           type: "text",
-          text: `${userContext}
+          mime_type: "application/json",
+          schema: GRADE_JSON_SCHEMA
+        },
+        generation_config: {
+          thinking_level: "low"
+        },
+        store: false
+      });
+      return interaction.output_text ?? "";
+    }
+    const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim() ?? "";
+    const model = process.env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-4-5";
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": anthropicKey,
+        "anthropic-version": "2023-06-01"
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 900,
+        system: GRADE_SYSTEM_PROMPT,
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: mimeType,
+                  data: base64
+                }
+              },
+              {
+                type: "text",
+                text: `${userContext}
 
-Inspect the photo carefully. Name the visible brand if readable (otherwise "Not sure"), list visible damage, and return ONLY valid JSON with all required fields.`
-        }
-      ],
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: GRADE_JSON_SCHEMA
-      },
-      generation_config: {
-        thinking_level: "low"
-      },
-      store: false
+Inspect the photo carefully. Return ONLY valid JSON with all required fields.`
+              }
+            ]
+          }
+        ]
+      })
     });
-    return interaction.output_text ?? "";
+    if (!response.ok) {
+      const errBody = await response.text();
+      throw new Error(`ANTHROPIC_API_ERROR_${response.status}: ${errBody.slice(0, 200)}`);
+    }
+    const payload = await response.json();
+    return payload.content?.find((b) => b.type === "text")?.text ?? "";
   } finally {
     clearTimeout(timeout);
   }
 }
 async function gradeItemPhoto(input) {
   const { mimeType, base64 } = parseDataUrl(input.imageDataUrl);
+  const provider = getPreferredProvider();
+  if (!provider) {
+    throw new Error("NO_VISION_API_KEY");
+  }
   const userContext = [
     `Seller answers:`,
     `- Does it work? ${input.worksStatus}`,
@@ -2427,18 +2551,14 @@ async function gradeItemPhoto(input) {
     input.sellerHint ? `- Seller note: ${input.sellerHint}` : null,
     input.selectedPartIds && input.selectedPartIds.length > 0 ? `- Parts seller wants to sell: ${input.selectedPartIds.join(", ")}` : null
   ].filter(Boolean).join("\n");
-  const provider = process.env.ANTHROPIC_API_KEY?.trim() ? "anthropic" : process.env.GEMINI_API_KEY?.trim() ? "gemini" : null;
-  if (!provider) {
-    throw new Error("NO_VISION_API_KEY");
-  }
   let lastValidationErr = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
     const promptNote = attempt === 1 ? userContext : `${userContext}
 
-CRITICAL: Your previous reply was invalid or missing required JSON fields. Return ONLY a raw JSON object with item_type, brand, lane, condition_score, works, visible_issues, confidence, and reason.`;
-    const rawText = await callProviderOnce(mimeType, base64, promptNote, provider);
+CRITICAL: Return ONLY a raw JSON object with item_type, brand, lane, condition_score, works, visible_issues, confidence, and reason.`;
+    const rawText = await callVisionOnce(mimeType, base64, promptNote, provider);
     try {
-      const validated = extractAndValidateJson(rawText);
+      const validated = extractAndValidateGradeJson(rawText);
       return normalizeGrade(validated, provider, input.worksStatus);
     } catch (err) {
       lastValidationErr = err instanceof Error ? err : new Error("INVALID_AI_JSON");
@@ -2446,12 +2566,95 @@ CRITICAL: Your previous reply was invalid or missing required JSON fields. Retur
   }
   throw new Error(`INVALID_AI_RESPONSE: ${lastValidationErr?.message ?? "Invalid JSON"}`);
 }
+async function generateItemAdvice(params) {
+  const { listing, mode, question, lang } = params;
+  const languageLabel = lang === "ne" ? "simple everyday Nepali (Devanagari script)" : "simple everyday English";
+  const systemInstruction = `You are a practical local repair technician and honest buyer advisor for Second Life Nepal.
+Answer in ${languageLabel}. Keep advice short, mobile-readable, and realistic for Nepal (mention NPR / Rs repair shop ranges where relevant, e.g., New Road, Patan, Pokhara repair shops, Teku/Kalimati recycling points for hazardous waste).
+Never claim a hazardous item or expired food is "safe". Be honest when something is only worth scrap or recycling.`;
+  const modePrompt = mode === "repair" ? "Give a realistic repair feasibility check and typical Nepali repair cost range in Rs." : mode === "price" ? "Judge whether this secondhand Rs price is fair compared to its original price, age, fill level, and condition." : mode === "safety" ? "Give practical inspection, handling, transport, or proper disposal guidance suited for Nepal." : `Answer the buyer's question directly: "${question || "Is this item worth buying?"}"`;
+  const listingSummary = [
+    `Item: ${listing.title} (${listing.nepaliName})`,
+    `Lane: ${listing.lane} | Category: ${listing.category}`,
+    `City: ${listing.city}${listing.area ? `, ${listing.area}` : ""}`,
+    `Listed price: Rs ${listing.priceNpr} (New price: Rs ${listing.originalPriceNpr})`,
+    `Works status: ${listing.worksStatus} | Condition score: ${listing.conditionScore}/100 | Fill left: ${listing.fillPercent}%`,
+    `Purchased: ${listing.purchaseDate}${listing.expiryDate ? ` | Printed expiry: ${listing.expiryDate}` : ""}`,
+    listing.problemTag ? `Reported issue: ${listing.problemTag}` : null,
+    listing.aiIssues.length > 0 ? `Visible notes: ${listing.aiIssues.join(", ")}` : null,
+    listing.isPartsListing && listing.parts.length > 0 ? `Parts included: ${listing.parts.map((p) => `${p.label} (${p.condition}, Rs ${p.calculatedPriceNpr})`).join("; ")}` : null
+  ].filter(Boolean).join("\n");
+  const raw = await callJsonTextAI(
+    systemInstruction,
+    `${listingSummary}
+
+Task: ${modePrompt}
+Return JSON with headline (max 8 words), summary (2 short sentences max), optional estimatedRepairCostNpr (e.g. "Rs 250 \u2013 Rs 500" or ""), bullets (3 crisp tips max), and optional caution.`,
+    ADVICE_JSON_SCHEMA
+  );
+  const parsed = parseJsonObject(raw);
+  return {
+    headline: String(parsed.headline ?? "Quick check").trim().slice(0, 90),
+    summary: String(parsed.summary ?? "").trim().slice(0, 320),
+    estimatedRepairCostNpr: typeof parsed.estimatedRepairCostNpr === "string" && parsed.estimatedRepairCostNpr.trim() ? parsed.estimatedRepairCostNpr.trim().slice(0, 60) : null,
+    bullets: Array.isArray(parsed.bullets) ? parsed.bullets.map((b) => String(b).trim()).filter(Boolean).slice(0, 4) : [],
+    caution: typeof parsed.caution === "string" && parsed.caution.trim() ? parsed.caution.trim().slice(0, 220) : null
+  };
+}
+async function parseSmartSearch(params) {
+  const { query, lang } = params;
+  const systemInstruction = `You convert natural English or Nepali search queries into structured marketplace filters for Second Life Nepal.
+Available sections: "all", "hazardous", "electronics_parts", "animal_feed".
+Available cities: ${NEPAL_CITIES.join(", ")} (or "all" if none mentioned).
+Available priceRange: "all", "under500", "under2000", "above2000".
+Put only a concise 1-2 word item keyword in "q" (e.g., "fan", "battery", "paint", "phone", "laptop", "cooker", "biscuits", or "" if broad).
+Write "explanation" in ${lang === "ne" ? "simple Nepali" : "simple English"} (max 10 words).`;
+  const raw = await callJsonTextAI(
+    systemInstruction,
+    `User search query: "${query.slice(0, 160)}"`,
+    SMART_SEARCH_JSON_SCHEMA
+  );
+  const parsed = parseJsonObject(raw);
+  const validSections = ["all", "hazardous", "electronics_parts", "animal_feed"];
+  const rawSection = String(parsed.section ?? "all");
+  const section = validSections.includes(rawSection) ? rawSection : "all";
+  const rawCity = String(parsed.city ?? "all").trim();
+  const matchedCity = NEPAL_CITIES.find((c) => c.toLowerCase() === rawCity.toLowerCase()) ?? "all";
+  const validRanges = ["all", "under500", "under2000", "above2000"];
+  const rawRange = String(parsed.priceRange ?? "all");
+  const priceRange = validRanges.includes(rawRange) ? rawRange : "all";
+  return {
+    q: typeof parsed.q === "string" ? parsed.q.trim().slice(0, 40) : "",
+    section,
+    city: matchedCity,
+    priceRange,
+    partsOnly: Boolean(parsed.partsOnly),
+    explanation: String(parsed.explanation ?? "Filters applied").trim().slice(0, 80)
+  };
+}
+async function composePickupMessage(params) {
+  const { listingTitle, sellerName, buyerName, city, area, finalPriceNpr, pickupNote, lang } = params;
+  const languageLabel = lang === "ne" ? "polite everyday Nepali (Devanagari script)" : "polite everyday English used in Nepal";
+  const systemInstruction = `Write a short, friendly SMS/WhatsApp message (max 240 characters) in ${languageLabel} from a buyer to a seller in Nepal confirming cash-on-pickup. No hashtags, no fluff.`;
+  const prompt = `Buyer: ${buyerName}
+Seller: ${sellerName}
+Item: ${listingTitle}
+Agreed cash price: Rs ${finalPriceNpr}
+Location: ${city}${area ? `, ${area}` : ""}
+Pickup note: ${pickupNote}`;
+  const raw = await callJsonTextAI(systemInstruction, prompt, PICKUP_MESSAGE_JSON_SCHEMA);
+  const parsed = parseJsonObject(raw);
+  return {
+    message: String(parsed.message ?? "").trim().slice(0, 320)
+  };
+}
 
 // server.ts
 initDatabase();
 var app = express();
 app.use(express.json({ limit: "10mb" }));
-var demoImagesDir = path2.resolve(process.cwd(), "demo-images");
+var APP_ROOT2 = path2.dirname(fileURLToPath2(import.meta.url));
+var demoImagesDir = path2.resolve(APP_ROOT2, "demo-images");
 app.get("/demo-images/:filename", (req, res) => {
   const filename = path2.basename(String(req.params.filename || ""));
   if (!/\.(jpg|jpeg|png|webp)$/i.test(filename)) {
@@ -2463,12 +2666,15 @@ app.get("/demo-images/:filename", (req, res) => {
     res.status(404).end();
     return;
   }
+  res.setHeader("Cache-Control", "public, max-age=86400");
   res.sendFile(resolved);
 });
 app.get("/api/health", (_req, res) => {
+  const visionProvider = process.env.GEMINI_API_KEY?.trim() ? "gemini" : process.env.ANTHROPIC_API_KEY?.trim() ? "anthropic" : "none";
   res.json({
     ok: true,
-    visionProvider: process.env.ANTHROPIC_API_KEY?.trim() ? "anthropic" : process.env.GEMINI_API_KEY?.trim() ? "gemini" : "none"
+    visionProvider,
+    aiReady: visionProvider !== "none"
   });
 });
 app.get("/api/listings", (req, res) => {
@@ -2580,6 +2786,97 @@ async function handleAnalyze(req, res) {
 }
 app.post("/api/analyze", handleAnalyze);
 app.post("/api/ai/grade", handleAnalyze);
+function sendAIError(res, err, fallbackMsg) {
+  const message = err instanceof Error ? err.message : "";
+  if (message === "NO_VISION_API_KEY") {
+    res.status(503).json({
+      error: "Gemini API key is not configured yet. Add GEMINI_API_KEY in Settings > Secrets."
+    });
+    return;
+  }
+  if (/API_KEY_INVALID|PERMISSION_DENIED|\b403\b/.test(message)) {
+    res.status(403).json({
+      error: "Please check your GEMINI_API_KEY in Settings > Secrets."
+    });
+    return;
+  }
+  if (/RESOURCE_EXHAUSTED|\b429\b/.test(message)) {
+    res.status(429).json({
+      error: "AI quota reached for right now. Please try again shortly."
+    });
+    return;
+  }
+  if (err instanceof Error && err.name === "AbortError") {
+    res.status(504).json({
+      error: "Slow connection or AI took too long. Please try again."
+    });
+    return;
+  }
+  res.status(502).json({ error: fallbackMsg });
+}
+app.post("/api/ai/item-advice", async (req, res) => {
+  try {
+    const { listingId, mode, question, lang } = req.body ?? {};
+    if (!listingId || typeof listingId !== "string") {
+      res.status(400).json({ error: "Listing ID is required." });
+      return;
+    }
+    const listing = getListingById(listingId);
+    if (!listing) {
+      res.status(404).json({ error: "Listing not found." });
+      return;
+    }
+    const safeMode = mode === "repair" || mode === "price" || mode === "safety" || mode === "custom" ? mode : "repair";
+    const safeLang = lang === "ne" ? "ne" : "en";
+    const safeQuestion = typeof question === "string" ? question.trim().slice(0, 200) : void 0;
+    const advice = await generateItemAdvice({
+      listing,
+      mode: safeMode,
+      question: safeQuestion,
+      lang: safeLang
+    });
+    res.json({ advice });
+  } catch (err) {
+    sendAIError(res, err, "Could not get AI advice right now. Please try again.");
+  }
+});
+app.post("/api/ai/smart-search", async (req, res) => {
+  try {
+    const { query, lang } = req.body ?? {};
+    const cleanQuery = typeof query === "string" ? query.trim().slice(0, 160) : "";
+    if (!cleanQuery) {
+      res.status(400).json({ error: "Enter what you are looking for first." });
+      return;
+    }
+    const safeLang = lang === "ne" ? "ne" : "en";
+    const filters = await parseSmartSearch({ query: cleanQuery, lang: safeLang });
+    res.json({ filters });
+  } catch (err) {
+    sendAIError(res, err, "Could not run AI search right now. Use normal search instead.");
+  }
+});
+app.post("/api/ai/pickup-message", async (req, res) => {
+  try {
+    const { listingTitle, sellerName, buyerName, city, area, finalPriceNpr, pickupNote, lang } = req.body ?? {};
+    if (!listingTitle || !buyerName) {
+      res.status(400).json({ error: "Order details are missing." });
+      return;
+    }
+    const result = await composePickupMessage({
+      listingTitle: String(listingTitle).slice(0, 100),
+      sellerName: String(sellerName ?? "Seller").slice(0, 60),
+      buyerName: String(buyerName).slice(0, 60),
+      city: String(city ?? "Kathmandu").slice(0, 40),
+      area: area ? String(area).slice(0, 60) : void 0,
+      finalPriceNpr: Math.max(0, Math.round(Number(finalPriceNpr) || 0)),
+      pickupNote: String(pickupNote ?? "").slice(0, 180),
+      lang: lang === "ne" ? "ne" : "en"
+    });
+    res.json(result);
+  } catch (err) {
+    sendAIError(res, err, "Could not draft message right now. Please try again.");
+  }
+});
 app.post("/api/pricing/calculate", (req, res) => {
   const {
     itemType,
@@ -2761,29 +3058,62 @@ app.get("/api/profile", (_req, res) => {
     impact: getImpactStats()
   });
 });
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "API route not found." });
+});
 async function startServer() {
   const port = Number(process.env.PORT) || 3e3;
-  const isProd = process.env.NODE_ENV === "production";
+  const distDir = path2.resolve(APP_ROOT2, "dist");
+  const indexHtml = path2.join(distDir, "index.html");
+  const hasBuiltDist = fs2.existsSync(indexHtml);
+  const isCompiledEntry = path2.basename(process.argv[1] || "") === "server.js";
+  const isProd = process.env.NODE_ENV === "production" || isCompiledEntry && hasBuiltDist;
   if (!isProd) {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa"
-    });
-    app.use(vite.middlewares);
+    try {
+      const { createServer: createViteServer } = await import("vite");
+      const vite = await createViteServer({
+        root: APP_ROOT2,
+        server: { middlewareMode: true },
+        appType: "spa"
+      });
+      app.use(vite.middlewares);
+    } catch (err) {
+      if (hasBuiltDist) {
+        console.warn("Vite not available; serving prebuilt dist/ bundle instead.");
+        app.use(express.static(distDir));
+        app.get("*", (_req, res) => {
+          res.sendFile(indexHtml);
+        });
+      } else {
+        console.error('Could not start dev server. Run "npm install && npm run build && npm start".', err);
+        process.exit(1);
+      }
+    }
   } else {
-    const distDir = path2.resolve(process.cwd(), "dist");
+    if (!hasBuiltDist) {
+      console.error('Production build not found at dist/index.html. Run "npm run build" first.');
+      process.exit(1);
+    }
     app.use(express.static(distDir));
     app.get("*", (_req, res) => {
-      const indexHtml = path2.join(distDir, "index.html");
-      if (fs2.existsSync(indexHtml)) {
-        res.sendFile(indexHtml);
-      } else {
-        res.status(404).send("Build not found");
-      }
+      res.sendFile(indexHtml);
     });
   }
-  app.listen(port, "0.0.0.0", () => {
-    console.log(`Second Life Nepal server running on http://localhost:${port}`);
+  const server = app.listen(port, "0.0.0.0", () => {
+    console.log(`Second Life Nepal server running on http://localhost:${port} (${isProd ? "production" : "development"})`);
   });
+  server.on("error", (err) => {
+    if (err.code === "EADDRINUSE") {
+      console.error(`Port ${port} is already in use. Stop the other process or set PORT=3001.`);
+    } else {
+      console.error("Server failed to start:", err);
+    }
+    process.exit(1);
+  });
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.on(sig, () => {
+      server.close(() => process.exit(0));
+    });
+  }
 }
 startServer();
