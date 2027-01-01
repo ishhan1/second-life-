@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import {
   addSellerCredit,
@@ -578,7 +579,18 @@ async function startServer() {
   }
 
   const server = app.listen(port, '0.0.0.0', () => {
-    console.log(`Second Life Nepal server running on http://localhost:${port} (${isProd ? 'production' : 'development'})`);
+    const mode = isProd ? 'production' : 'development';
+    console.log(`Second Life Nepal server running (${mode}):`);
+    console.log(`  - Local : http://localhost:${port}`);
+    for (const entries of Object.values(os.networkInterfaces())) {
+      if (!entries) continue;
+      for (const info of entries) {
+        if (info.family === 'IPv4' && !info.internal) {
+          console.log(`  - Wi-Fi : http://${info.address}:${port}`);
+          break;
+        }
+      }
+    }
   });
 
   server.on('error', (err: NodeJS.ErrnoException) => {
