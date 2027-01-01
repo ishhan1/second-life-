@@ -138,7 +138,7 @@ export default function App() {
     <div className="min-h-screen bg-white text-[#142018]">
       {/* Compact Top Bar */}
       {!selectedItem && (
-        <header className="sticky top-0 z-30 border-b border-[#e8ede9] bg-white/95 backdrop-blur-md">
+        <header className="sticky top-0 z-30 border-b border-[#e8ede9] bg-white/95 backdrop-blur-md pt-safe">
           <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
             <button
               type="button"

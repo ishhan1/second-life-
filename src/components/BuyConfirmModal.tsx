@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { CheckCircle2, Phone, X } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Loader2,
+  MessageSquare,
+  Phone,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { formatNPR } from '../../shared/catalog.ts';
 import { t } from '../../shared/i18n.ts';
 import { calculateMaxCreditDiscount } from '../../shared/pricing.ts';
@@ -27,6 +36,12 @@ export function BuyConfirmModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState<Order | null>(null);
+
+  // AI pickup message composer
+  const [draftingSms, setDraftingSms] = useState(false);
+  const [smsText, setSmsText] = useState<string | null>(null);
+  const [smsError, setSmsError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const maxOff = calculateMaxCreditDiscount(item.priceNpr, creditBalance);
   const discount = useCredits ? maxOff : 0;
@@ -57,6 +72,7 @@ export function BuyConfirmModal({
         setError(data.error || 'Could not confirm request.');
         return;
       }
+      navigator.vibrate?.(20);
       setConfirmed(data.order);
       onOrderConfirmed(data.order, data.newCreditBalance);
     } catch {
@@ -66,9 +82,60 @@ export function BuyConfirmModal({
     }
   }
 
+  async function handleDraftSms() {
+    if (!confirmed || draftingSms) return;
+    setDraftingSms(true);
+    setSmsError(null);
+    try {
+      const res = await fetch('/api/ai/pickup-message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          listingTitle: confirmed.listingTitle,
+          sellerName: confirmed.sellerName,
+          buyerName: confirmed.buyerName,
+          city: confirmed.listingCity,
+          area: item.area,
+          finalPriceNpr: confirmed.finalPriceNpr,
+          pickupNote: confirmed.pickupNote,
+          lang,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setSmsError(data.error || 'Could not draft message right now.');
+        return;
+      }
+      setSmsText(data.message);
+    } catch {
+      setSmsError('Network error. Please try again.');
+    } finally {
+      setDraftingSms(false);
+    }
+  }
+
+  async function handleCopy() {
+    if (!smsText) return;
+    try {
+      await navigator.clipboard.writeText(smsText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard unavailable in some browsers
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px]">
-      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6 pb-safe">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="animate-sheet-up max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6 pb-safe">
+        {/* Mobile grab handle */}
+        <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-[#d4dcd6] sm:hidden" />
+
         {confirmed ? (
           <div className="text-center">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-green-100 text-green-700">
@@ -79,7 +146,7 @@ export function BuyConfirmModal({
               {labels.cashOnPickup}
             </p>
 
-            <div className="mt-5 rounded-2xl bg-[#f5f7f5] p-4 text-left text-sm space-y-2">
+            <div className="mt-4 rounded-2xl bg-[#f5f7f5] p-4 text-left text-sm space-y-2">
               <div className="flex justify-between gap-2">
                 <span className="text-[#5b695f]">Item</span>
                 <span className="font-semibold text-[#142018] text-right">{confirmed.listingTitle}</span>
@@ -100,24 +167,66 @@ export function BuyConfirmModal({
                   <span className="font-semibold tabular-nums">+{confirmed.creditsEarnedBuyer}</span>
                 </div>
               )}
-              <div className="border-t border-[#e1e7e2] pt-2">
+              <div className="border-t border-[#e1e7e2] pt-2.5">
                 <p className="text-xs font-semibold text-[#5b695f]">{labels.sellerContact}</p>
                 <p className="mt-0.5 font-bold text-[#142018]">{confirmed.sellerName}</p>
-                <a
-                  href={`tel:${confirmed.sellerPhone}`}
-                  className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-green-700"
-                >
-                  <Phone className="h-4 w-4" />
-                  <span className="tabular-nums">{confirmed.sellerPhone}</span>
-                </a>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <a
+                    href={`tel:${confirmed.sellerPhone}`}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-green-700 px-3.5 text-xs font-bold text-white"
+                  >
+                    <Phone className="h-3.5 w-3.5" />
+                    <span className="tabular-nums">{confirmed.sellerPhone}</span>
+                  </a>
+                  <button
+                    type="button"
+                    disabled={draftingSms}
+                    onClick={handleDraftSms}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-3.5 text-xs font-bold text-[#142018] ring-1 ring-[#d6ded8] disabled:opacity-50"
+                  >
+                    {draftingSms ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5 text-green-700" />
+                    )}
+                    <span>{labels.aiDraftSms}</span>
+                  </button>
+                </div>
                 <p className="mt-2 text-xs text-[#4e5d52]">{confirmed.pickupNote}</p>
+
+                {smsError && (
+                  <p className="mt-2 text-xs font-medium text-[#9a3412]">{smsError}</p>
+                )}
+
+                {smsText && (
+                  <div className="animate-fade-in mt-3 rounded-xl bg-white p-3 ring-1 ring-[#dbe3dc]">
+                    <p className="text-xs leading-relaxed text-[#1f2e24]">{smsText}</p>
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <a
+                        href={`sms:${confirmed.sellerPhone}?body=${encodeURIComponent(smsText)}`}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#142018] px-3 text-xs font-semibold text-white"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        <span>{labels.sendSms}</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={handleCopy}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#f2f5f2] px-3 text-xs font-semibold text-[#142018]"
+                      >
+                        {copied ? <Check className="h-3.5 w-3.5 text-green-700" /> : <Copy className="h-3.5 w-3.5" />}
+                        <span>{copied ? labels.copiedMsg : labels.copyMsg}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
             <button
               type="button"
               onClick={onClose}
-              className="mt-5 min-h-[48px] w-full rounded-2xl bg-green-700 text-base font-bold text-white hover:bg-green-800"
+              className="mt-5 min-h-[50px] w-full rounded-2xl bg-green-700 text-base font-bold text-white hover:bg-green-800 active:scale-[0.98]"
             >
               {labels.backToHome}
             </button>
@@ -133,13 +242,13 @@ export function BuyConfirmModal({
                 type="button"
                 onClick={onClose}
                 aria-label="Close"
-                className="flex h-9 w-9 items-center justify-center rounded-full text-[#5c6b60] hover:bg-[#f2f5f2]"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-[#5c6b60] hover:bg-[#f2f5f2]"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="mt-4 rounded-2xl bg-[#f5f7f5] p-3.5">
+            <div className="mt-3 rounded-2xl bg-[#f5f7f5] p-3.5">
               <div className="flex items-baseline justify-between gap-2">
                 <p className="text-sm font-semibold text-[#142018]">{item.title}</p>
                 <p className="text-lg font-bold text-[#142018] tabular-nums shrink-0">
@@ -150,7 +259,7 @@ export function BuyConfirmModal({
             </div>
 
             {maxOff > 0 && (
-              <label className="mt-4 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-[#f0fdf4] px-4 py-3">
+              <label className="mt-4 flex min-h-[52px] cursor-pointer items-center justify-between gap-3 rounded-2xl bg-[#f0fdf4] px-4 py-3">
                 <div>
                   <p className="text-sm font-semibold text-green-900">
                     {labels.useCredits} ({formatNPR(maxOff)} {labels.off})
@@ -176,10 +285,11 @@ export function BuyConfirmModal({
                 <input
                   type="text"
                   required
+                  autoComplete="name"
                   value={buyerName}
                   onChange={(e) => setBuyerName(e.target.value)}
                   placeholder="e.g. Ram Shrestha"
-                  className="min-h-[46px] w-full rounded-xl border border-[#d6ded8] px-3.5 text-[15px] text-[#142018] focus:border-green-700 focus:outline-none"
+                  className="min-h-[48px] w-full rounded-xl border border-[#d6ded8] px-3.5 text-[15px] text-[#142018] focus:border-green-700 focus:outline-none"
                 />
               </div>
               <div>
@@ -189,10 +299,12 @@ export function BuyConfirmModal({
                 <input
                   type="tel"
                   required
+                  autoComplete="tel"
+                  inputMode="tel"
                   value={buyerPhone}
                   onChange={(e) => setBuyerPhone(e.target.value)}
                   placeholder="98XXXXXXXX"
-                  className="min-h-[46px] w-full rounded-xl border border-[#d6ded8] px-3.5 text-[15px] text-[#142018] tabular-nums focus:border-green-700 focus:outline-none"
+                  className="min-h-[48px] w-full rounded-xl border border-[#d6ded8] px-3.5 text-[15px] text-[#142018] tabular-nums focus:border-green-700 focus:outline-none"
                 />
               </div>
             </div>
@@ -211,7 +323,7 @@ export function BuyConfirmModal({
             <button
               type="submit"
               disabled={submitting}
-              className="mt-3 min-h-[50px] w-full rounded-2xl bg-green-700 text-base font-bold text-white transition hover:bg-green-800 active:scale-[0.98] disabled:opacity-60"
+              className="mt-3 min-h-[52px] w-full rounded-2xl bg-green-700 text-base font-bold text-white transition-transform duration-150 hover:bg-green-800 active:scale-[0.98] disabled:opacity-60"
             >
               {submitting ? '...' : labels.confirmBtn}
             </button>

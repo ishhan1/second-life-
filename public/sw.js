@@ -1,4 +1,4 @@
-const CACHE_NAME = 'second-life-nepal-v1';
+const CACHE_NAME = 'second-life-nepal-v2';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png'];
 
 self.addEventListener('install', (event) => {

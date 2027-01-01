@@ -23,7 +23,7 @@ export function BottomNav({ active, lang, ordersCount, onSelect }: BottomNavProp
         <button
           type="button"
           onClick={() => onSelect('home')}
-          className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl transition ${
+          className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl transition-transform duration-150 active:scale-95 ${
             active === 'home' ? 'text-green-700' : 'text-[#5b695f] hover:text-[#142018]'
           }`}
         >
@@ -34,9 +34,12 @@ export function BottomNav({ active, lang, ordersCount, onSelect }: BottomNavProp
         <div className="flex items-center justify-center">
           <button
             type="button"
-            onClick={() => onSelect('sell')}
+            onClick={() => {
+              navigator.vibrate?.(12);
+              onSelect('sell');
+            }}
             aria-label={labels.sell}
-            className="-mt-6 flex h-14 w-14 flex-col items-center justify-center rounded-full bg-green-700 text-white shadow-lg shadow-green-900/20 ring-4 ring-white transition hover:bg-green-800 active:scale-95"
+            className="-mt-6 flex h-14 w-14 flex-col items-center justify-center rounded-full bg-green-700 text-white shadow-lg shadow-green-900/20 ring-4 ring-white transition-transform duration-150 hover:bg-green-800 active:scale-95"
           >
             <Camera className="h-6 w-6" strokeWidth={2.2} />
           </button>
@@ -45,7 +48,7 @@ export function BottomNav({ active, lang, ordersCount, onSelect }: BottomNavProp
         <button
           type="button"
           onClick={() => onSelect('orders')}
-          className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl transition ${
+          className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl transition-transform duration-150 active:scale-95 ${
             active === 'orders' ? 'text-green-700' : 'text-[#5b695f] hover:text-[#142018]'
           }`}
         >
@@ -63,7 +66,7 @@ export function BottomNav({ active, lang, ordersCount, onSelect }: BottomNavProp
         <button
           type="button"
           onClick={() => onSelect('profile')}
-          className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl transition ${
+          className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl transition-transform duration-150 active:scale-95 ${
             active === 'profile' ? 'text-green-700' : 'text-[#5b695f] hover:text-[#142018]'
           }`}
         >

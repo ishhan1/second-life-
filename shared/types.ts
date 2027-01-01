@@ -28,9 +28,17 @@ export interface SelectedPart {
   aiNote?: string;
 }
 
+export type RepairFeasibility = 'easy' | 'moderate' | 'parts_only' | 'dispose';
+
 export interface AIGradeResult {
   item_type: string;
   brand?: string;
+  title_en?: string;
+  title_ne?: string;
+  estimated_category?: CategoryId;
+  estimated_original_price_npr?: number;
+  safety_tip?: string;
+  repair_feasibility?: RepairFeasibility;
   lane: Lane;
   condition_score: number;
   works: boolean;
@@ -45,7 +53,28 @@ export interface AIGradeResult {
   }>;
   mismatch_warning?: string | null;
   needs_retake?: boolean;
-  provider?: 'anthropic' | 'gemini';
+  provider?: 'gemini' | 'anthropic';
+}
+
+export interface AIItemAdviceResult {
+  headline: string;
+  summary: string;
+  estimatedRepairCostNpr?: string | null;
+  bullets: string[];
+  caution?: string | null;
+}
+
+export interface AISmartSearchResult {
+  q: string;
+  section: MainSection;
+  city: string;
+  priceRange: 'all' | 'under500' | 'under2000' | 'above2000';
+  partsOnly: boolean;
+  explanation: string;
+}
+
+export interface AIPickupMessageResult {
+  message: string;
 }
 
 export interface PriceResult {

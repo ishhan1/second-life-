@@ -5,8 +5,10 @@ import {
   Camera,
   Check,
   Loader2,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
+  Sparkles,
   Upload,
 } from 'lucide-react';
 import {
@@ -36,7 +38,7 @@ interface SellFlowProps {
 
 type SellStep = 'camera' | 'works' | 'details' | 'date' | 'result';
 
-function compressImageToDataUrl(source: HTMLVideoElement | HTMLImageElement, maxLongSide = 1200): string {
+function compressImageToDataUrl(source: HTMLVideoElement | HTMLImageElement, maxLongSide = 1024): string {
   const w = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
   const h = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
   const longSide = Math.max(w, h);
@@ -47,7 +49,7 @@ function compressImageToDataUrl(source: HTMLVideoElement | HTMLImageElement, max
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.8);
+  return canvas.toDataURL('image/jpeg', 0.78);
 }
 
 export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
@@ -56,7 +58,10 @@ export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+
   const [step, setStep] = useState<SellStep>('camera');
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [cameraState, setCameraState] = useState<'starting' | 'ready' | 'unavailable'>('starting');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
 
@@ -104,7 +109,7 @@ export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
+        video: { facingMode: { ideal: facingMode } },
         audio: false,
       });
       streamRef.current = stream;
@@ -128,12 +133,13 @@ export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
       stopCamera();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, photoDataUrl]);
+  }, [step, photoDataUrl, facingMode]);
 
   function handleCaptureLive() {
     if (!videoRef.current || cameraState !== 'ready') return;
     const dataUrl = compressImageToDataUrl(videoRef.current);
     if (dataUrl) {
+      navigator.vibrate?.(15);
       setPhotoDataUrl(dataUrl);
       stopCamera();
       setGradeError(null);
@@ -232,20 +238,32 @@ export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
 
       setPrice(data.price);
       setAdjustedPrice(data.price.suggestedPriceNpr);
-      if (!itemTitle.trim() && data.grade?.item_type) {
-        const prettyType = data.grade.item_type
-          .replace(/_/g, ' ')
-          .replace(/\b\w/g, (c: string) => c.toUpperCase());
-        const brandPrefix =
-          data.grade.brand && data.grade.brand.toLowerCase() !== 'not sure'
-            ? `${data.grade.brand} `
-            : '';
-        setItemTitle(`${brandPrefix}${prettyType}`);
+      if (!itemTitle.trim()) {
+        if (lang === 'ne' && data.grade?.title_ne) {
+          setItemTitle(data.grade.title_ne);
+        } else if (data.grade?.title_en) {
+          setItemTitle(data.grade.title_en);
+        } else if (data.grade?.item_type) {
+          const prettyType = data.grade.item_type
+            .replace(/_/g, ' ')
+            .replace(/\b\w/g, (c: string) => c.toUpperCase());
+          const brandPrefix =
+            data.grade.brand && data.grade.brand.toLowerCase() !== 'not sure'
+              ? `${data.grade.brand} `
+              : '';
+          setItemTitle(`${brandPrefix}${prettyType}`);
+        }
       }
-      if (data.grade?.lane === 'animal_feed') {
+      if (data.grade?.estimated_category) {
+        setCategory(data.grade.estimated_category);
+      } else if (data.grade?.lane === 'animal_feed') {
         setCategory('farm_feed');
       } else if (data.grade?.lane === 'hazardous') {
-        setCategory(data.grade.item_type.includes('paint') || data.grade.item_type.includes('solvent') ? 'tools_building' : 'electronics');
+        setCategory(
+          data.grade.item_type.includes('paint') || data.grade.item_type.includes('solvent')
+            ? 'tools_building'
+            : 'electronics'
+        );
       }
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
@@ -269,7 +287,8 @@ export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: itemTitle.trim() || grade.item_type,
+          title: itemTitle.trim() || grade.title_en || grade.item_type,
+          nepaliName: grade.title_ne || '',
           itemType: grade.item_type,
           category,
           lane: grade.lane,
@@ -302,6 +321,7 @@ export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
         setGradeError(data.error || 'Could not publish item.');
         return;
       }
+      navigator.vibrate?.(25);
       onPublished(data.listing, data.sellerBonusEarned ?? 5);
     } catch {
       setGradeError('Network error while publishing. Please try again.');
@@ -358,8 +378,23 @@ export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
               playsInline
               muted
               autoPlay
-              className={`h-full w-full object-cover ${cameraState === 'ready' ? 'opacity-100' : 'opacity-0'}`}
+              className={`h-full w-full object-cover ${cameraState === 'ready' ? 'opacity-100' : 'opacity-0'} ${facingMode === 'user' ? '-scale-x-100' : ''}`}
             />
+
+            {/* Subtle framing corners for easier phone alignment */}
+            {cameraState === 'ready' && (
+              <>
+                <div className="pointer-events-none absolute inset-6 border border-white/25 rounded-2xl" />
+                <button
+                  type="button"
+                  onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
+                  aria-label={labels.flipCamera}
+                  className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm active:scale-95"
+                >
+                  <RefreshCw className="h-5 w-5" />
+                </button>
+              </>
+            )}
 
             {cameraState === 'starting' && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white">
@@ -372,7 +407,7 @@ export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-white">
                 <Camera className="h-10 w-10 text-green-300" />
                 <p className="text-sm font-medium">
-                  Camera not available here. Upload a photo of your item to continue.
+                  Camera not available here. Use your phone camera or choose a photo below.
                 </p>
               </div>
             )}
@@ -386,13 +421,29 @@ export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
             onChange={handleFileUpload}
             className="hidden"
           />
+          <input
+            ref={galleryInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleFileUpload}
+            className="hidden"
+          />
 
-          <div className="mt-5 space-y-3">
-            {cameraState === 'ready' && (
+          <div className="mt-5 space-y-2.5">
+            {cameraState === 'ready' ? (
               <button
                 type="button"
                 onClick={handleCaptureLive}
-                className="flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl bg-green-700 text-base font-bold text-white shadow-md hover:bg-green-800 active:scale-[0.98]"
+                className="flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl bg-green-700 text-base font-bold text-white shadow-md hover:bg-green-800 active:scale-[0.97]"
+              >
+                <Camera className="h-5 w-5" />
+                <span>{labels.takePhoto}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl bg-green-700 text-base font-bold text-white shadow-md hover:bg-green-800 active:scale-[0.97]"
               >
                 <Camera className="h-5 w-5" />
                 <span>{labels.takePhoto}</span>
@@ -401,15 +452,11 @@ export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
 
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className={`flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl text-base font-semibold transition ${
-                cameraState === 'ready'
-                  ? 'bg-[#f2f5f2] text-[#142018] hover:bg-[#e7ece8]'
-                  : 'bg-green-700 text-white hover:bg-green-800'
-              }`}
+              onClick={() => galleryInputRef.current?.click()}
+              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-[#f2f5f2] text-sm font-semibold text-[#142018] transition hover:bg-[#e7ece8] active:scale-[0.98]"
             >
-              <Upload className="h-5 w-5" />
-              <span>{labels.uploadPhoto}</span>
+              <Upload className="h-4.5 w-4.5" />
+              <span>{labels.galleryPhoto}</span>
             </button>
           </div>
         </div>
@@ -785,6 +832,32 @@ export function SellFlow({ lang, onCancel, onPublished }: SellFlowProps) {
                   </div>
                   <p className="mt-2 text-xs text-[#5b695f]">{grade.reason}</p>
                 </div>
+
+                {/* Extra Gemini AI insights (repairability + practical tip) */}
+                {(grade.repair_feasibility || grade.safety_tip || grade.estimated_original_price_npr) && (
+                  <div className="mt-3.5 space-y-1.5 border-t border-[#e0e6e1] pt-3 text-xs text-[#3f4d43]">
+                    {grade.repair_feasibility && (
+                      <p className="flex items-center gap-1.5 font-semibold text-[#142018]">
+                        <Sparkles className="h-3.5 w-3.5 text-green-700 shrink-0" />
+                        <span>
+                          {grade.repair_feasibility === 'easy'
+                            ? 'Easy to reuse or fix'
+                            : grade.repair_feasibility === 'moderate'
+                              ? 'Worth fixing at a local repair shop'
+                              : grade.repair_feasibility === 'parts_only'
+                                ? 'Best suited for spare parts'
+                                : 'Best routed to safe disposal / recycler'}
+                        </span>
+                      </p>
+                    )}
+                    {grade.safety_tip && <p>{grade.safety_tip}</p>}
+                    {grade.estimated_original_price_npr && !originalPriceNpr && (
+                      <p className="text-[#5b695f] tabular-nums">
+                        Estimated new price in Nepal: {formatNPR(grade.estimated_original_price_npr)}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {/* Seller price adjustment within ±20% and respecting caps */}
                 {price.maxAllowedNpr > price.minAllowedNpr && (

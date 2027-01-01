@@ -16,7 +16,12 @@ import {
   insertListing,
   queryListings,
 } from './server/db.ts';
-import { gradeItemPhoto } from './server/ai.ts';
+import {
+  composePickupMessage,
+  generateItemAdvice,
+  gradeItemPhoto,
+  parseSmartSearch,
+} from './server/ai.ts';
 import {
   calculateBuyerEarnedCredits,
   calculateFairPrice,
@@ -45,18 +50,21 @@ app.get('/demo-images/:filename', (req, res) => {
     res.status(404).end();
     return;
   }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
   res.sendFile(resolved);
 });
 
 // Health check
 app.get('/api/health', (_req, res) => {
+  const visionProvider = process.env.GEMINI_API_KEY?.trim()
+    ? 'gemini'
+    : process.env.ANTHROPIC_API_KEY?.trim()
+      ? 'anthropic'
+      : 'none';
   res.json({
     ok: true,
-    visionProvider: process.env.ANTHROPIC_API_KEY?.trim()
-      ? 'anthropic'
-      : process.env.GEMINI_API_KEY?.trim()
-        ? 'gemini'
-        : 'none',
+    visionProvider,
+    aiReady: visionProvider !== 'none',
   });
 });
 
@@ -191,6 +199,109 @@ async function handleAnalyze(req: express.Request, res: express.Response) {
 
 app.post('/api/analyze', handleAnalyze);
 app.post('/api/ai/grade', handleAnalyze);
+
+function sendAIError(res: express.Response, err: unknown, fallbackMsg: string) {
+  const message = err instanceof Error ? err.message : '';
+  if (message === 'NO_VISION_API_KEY') {
+    res.status(503).json({
+      error: 'Gemini API key is not configured yet. Add GEMINI_API_KEY in Settings > Secrets.',
+    });
+    return;
+  }
+  if (/API_KEY_INVALID|PERMISSION_DENIED|\b403\b/.test(message)) {
+    res.status(403).json({
+      error: 'Please check your GEMINI_API_KEY in Settings > Secrets.',
+    });
+    return;
+  }
+  if (/RESOURCE_EXHAUSTED|\b429\b/.test(message)) {
+    res.status(429).json({
+      error: 'AI quota reached for right now. Please try again shortly.',
+    });
+    return;
+  }
+  if (err instanceof Error && err.name === 'AbortError') {
+    res.status(504).json({
+      error: 'Slow connection or AI took too long. Please try again.',
+    });
+    return;
+  }
+  res.status(502).json({ error: fallbackMsg });
+}
+
+// AI buyer & repair advisor for a specific listing
+app.post('/api/ai/item-advice', async (req, res) => {
+  try {
+    const { listingId, mode, question, lang } = req.body ?? {};
+    if (!listingId || typeof listingId !== 'string') {
+      res.status(400).json({ error: 'Listing ID is required.' });
+      return;
+    }
+    const listing = getListingById(listingId);
+    if (!listing) {
+      res.status(404).json({ error: 'Listing not found.' });
+      return;
+    }
+    const safeMode =
+      mode === 'repair' || mode === 'price' || mode === 'safety' || mode === 'custom'
+        ? mode
+        : 'repair';
+    const safeLang = lang === 'ne' ? 'ne' : 'en';
+    const safeQuestion = typeof question === 'string' ? question.trim().slice(0, 200) : undefined;
+
+    const advice = await generateItemAdvice({
+      listing,
+      mode: safeMode,
+      question: safeQuestion,
+      lang: safeLang,
+    });
+    res.json({ advice });
+  } catch (err) {
+    sendAIError(res, err, 'Could not get AI advice right now. Please try again.');
+  }
+});
+
+// AI natural-language search filter parser
+app.post('/api/ai/smart-search', async (req, res) => {
+  try {
+    const { query, lang } = req.body ?? {};
+    const cleanQuery = typeof query === 'string' ? query.trim().slice(0, 160) : '';
+    if (!cleanQuery) {
+      res.status(400).json({ error: 'Enter what you are looking for first.' });
+      return;
+    }
+    const safeLang = lang === 'ne' ? 'ne' : 'en';
+    const filters = await parseSmartSearch({ query: cleanQuery, lang: safeLang });
+    res.json({ filters });
+  } catch (err) {
+    sendAIError(res, err, 'Could not run AI search right now. Use normal search instead.');
+  }
+});
+
+// AI cash-on-pickup SMS/WhatsApp message composer
+app.post('/api/ai/pickup-message', async (req, res) => {
+  try {
+    const { listingTitle, sellerName, buyerName, city, area, finalPriceNpr, pickupNote, lang } =
+      req.body ?? {};
+    if (!listingTitle || !buyerName) {
+      res.status(400).json({ error: 'Order details are missing.' });
+      return;
+    }
+    const result = await composePickupMessage({
+      listingTitle: String(listingTitle).slice(0, 100),
+      sellerName: String(sellerName ?? 'Seller').slice(0, 60),
+      buyerName: String(buyerName).slice(0, 60),
+      city: String(city ?? 'Kathmandu').slice(0, 40),
+      area: area ? String(area).slice(0, 60) : undefined,
+      finalPriceNpr: Math.max(0, Math.round(Number(finalPriceNpr) || 0)),
+      pickupNote: String(pickupNote ?? '').slice(0, 180),
+      lang: lang === 'ne' ? 'ne' : 'en',
+    });
+    res.json(result);
+  } catch (err) {
+    sendAIError(res, err, 'Could not draft message right now. Please try again.');
+  }
+});
 
 // Deterministic price recalculation (used when seller edits original price or parts before publish)
 app.post('/api/pricing/calculate', (req, res) => {
