@@ -1,5 +1,5 @@
-const CACHE_NAME = 'second-life-nepal-v2';
-const APP_SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/pwa-192x192.png', '/pwa-512x512.png'];
+const CACHE_NAME = 'second-life-nepal-v5';
+const APP_SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/apple-touch-icon.png', '/pwa-192x192.png', '/pwa-512x512.png', '/pwa-maskable-512x512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

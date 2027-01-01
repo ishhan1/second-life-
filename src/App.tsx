@@ -8,20 +8,25 @@ import { HomeView } from './components/HomeView.tsx';
 import { ItemDetailView } from './components/ItemDetailView.tsx';
 import { OrdersView } from './components/OrdersView.tsx';
 import { ProfileImpactView } from './components/ProfileImpactView.tsx';
-import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { SellFlow } from './components/SellFlow.tsx';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 
 export default function App() {
   const isOnline = useOnlineStatus();
   const [lang, setLang] = useState<Language>('en');
-  const [tab, setTab] = useState<NavTab>('home');
+  const [tab, setTab] = useState<NavTab>(() => {
+    const p = new URLSearchParams(window.location.search).get('tab');
+    return p === 'sell' || p === 'orders' || p === 'profile' ? p : 'home';
+  });
   const [selectedItem, setSelectedItem] = useState<Listing | null>(null);
   const [buyingItem, setBuyingItem] = useState<Listing | null>(null);
 
   // Filters (4 main sections, defaulting to All with hazardous items pinned first)
   const [search, setSearch] = useState('');
-  const [section, setSection] = useState<MainSection>('all');
+  const [section, setSection] = useState<MainSection>(() => {
+    const s = new URLSearchParams(window.location.search).get('section');
+    return s === 'hazardous' || s === 'electronics_parts' || s === 'animal_feed' ? s : 'all';
+  });
   const [partsOnly, setPartsOnly] = useState(false);
   const [city, setCity] = useState('all');
   const [priceRange, setPriceRange] = useState('all');
@@ -152,7 +157,6 @@ export default function App() {
             </button>
 
             <div className="flex items-center gap-2 shrink-0">
-              <PWAInstallButton label={lang === 'ne' ? 'एप' : 'Install'} compact />
               <button
                 type="button"
                 onClick={() => setLang((l) => (l === 'en' ? 'ne' : 'en'))}

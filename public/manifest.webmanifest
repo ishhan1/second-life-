@@ -9,6 +9,22 @@
   "orientation": "portrait",
   "theme_color": "#15803d",
   "background_color": "#ffffff",
+  "prefer_related_applications": false,
+  "categories": ["shopping", "utilities", "lifestyle"],
+  "shortcuts": [
+    {
+      "name": "Sell with camera",
+      "short_name": "Sell",
+      "url": "/?tab=sell",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Hazardous items",
+      "short_name": "Hazardous",
+      "url": "/?section=hazardous",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
   "icons": [
     {
       "src": "/pwa-192x192.png",

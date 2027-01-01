@@ -1,7 +1,6 @@
 import { AlertTriangle, Leaf, PackageCheck, ShoppingBag } from 'lucide-react';
 import { t } from '../../shared/i18n.ts';
 import type { Language, ProfileState } from '../../shared/types.ts';
-import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 interface ProfileImpactViewProps {
   profile: ProfileState | null;
@@ -35,9 +34,6 @@ export function ProfileImpactView({ profile, lang }: ProfileImpactViewProps) {
           {labels.creditsSub}
         </p>
       </section>
-
-      {/* Install PWA action */}
-      <PWAInstallButton label={labels.installApp} />
 
       {/* Impact Summary */}
       <section>
