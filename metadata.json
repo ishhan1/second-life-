@@ -1,0 +1,10 @@
+{
+  "name": "Remix Second Life Nepal",
+  "description": "Sell used items, repair parts, hazardous waste, and animal feed in Nepal with live camera AI condition grading and fair NPR pricing.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
